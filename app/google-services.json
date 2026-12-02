@@ -1,13 +1,13 @@
 {
   "project_info": {
-    "project_number": "496724394000",
-    "project_id": "games-1d48d",
-    "storage_bucket": "games-1d48d.firebasestorage.app"
+    "project_number": "262809785234",
+    "project_id": "game-splashdashrace3d",
+    "storage_bucket": "game-splashdashrace3d.firebasestorage.app"
   },
   "client": [
     {
       "client_info": {
-        "mobilesdk_app_id": "1:496724394000:android:572556e9028762dede0a95",
+        "mobilesdk_app_id": "1:262809785234:android:aefd84560ae7ddcbd6a74b",
         "android_client_info": {
           "package_name": "com.ngstudio.funrace"
         }
@@ -15,7 +15,7 @@
       "oauth_client": [],
       "api_key": [
         {
-          "current_key": "AIzaSyBvRU4oZWsjEr_vpay0MTj0AS94cf5opOU"
+          "current_key": "AIzaSyAX0fnuhG7wml42cNVnZphRMhdfAiQRINE"
         }
       ],
       "services": {

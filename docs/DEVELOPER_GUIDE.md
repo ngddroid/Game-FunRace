@@ -69,14 +69,14 @@ $B -b --factory-startup --python tools/blender/render_icon.py -- /tmp/art all  #
 python3 tools/make_icons.py /tmp/art                                            # splash icon (launcher icons and feature graphic only without store/app_icon_source.png)
 python3 tools/make_app_icon.py [art.png]                                        # app icon: launcher (adaptive + legacy), Play icon 512, feature graphic, website logo, from store/app_icon_source.png
 $B -b --factory-startup --python tools/blender/preview_avatars.py -- /tmp/art/splash_avatar.png tools/blender/splash_avatar.json portrait
-python3 tools/make_icons.py --splash /tmp/art/splash_avatar.png                 # Kai hopping (8 frames + splash_icon_anim.xml); no longer on the launch screen, kept in tools/blender/splash_hop/
+python3 tools/make_icons.py --splash /tmp/art/splash_avatar.png                 # Kai hopping (8 frames + splash_icon_anim.xml); not used since the launch screen became plain white
 python3 tools/gen_ui_art.py                                                     # 60 UI icons
 python3 tools/gen_audio.py                                                      # 53 SFX + 5 music loops
 ```
 All generators are deterministic and need no downloads.
 
 ## Firebase and Google Play services
-Firebase project `games-1d48d`; its config is `app/google-services.json`. The Firebase BoM is held at 34.x because 35.x is built with Kotlin 2.4 and the project uses Kotlin 2.2 (move both together).
+Firebase project `game-splashdashrace3d`; its config is `app/google-services.json`. The Firebase BoM is held at 34.x because 35.x is built with Kotlin 2.4 and the project uses Kotlin 2.2 (move both together).
 
 **Analytics.** Game code reports through `GameEvents` (pure Kotlin, no Firebase imports, so tests and tools stay JVM-only). `App.onCreate` installs `FirebaseTelemetry` as the sink. Events: `screen_view`, `level_start`, `level_end` (success, rank, time, stars, bonks), `tutorial_begin` / `tutorial_complete`, `earn_virtual_currency` / `spend_virtual_currency`, `unlock_achievement`, `booster_earned`, `item_earned`, `daily_challenge_cleared`, `time_trial_medal`, `level_unlock_ad`, `reminder_shown`, `notification_tap`, `notif_permission`, `update_prompt`. User properties: `highest_level`, `character`. The advertising ID and ad personalisation are switched off in the manifest. To watch events live in the console's DebugView:
 ```
@@ -102,7 +102,7 @@ Settings → **Usage & crash reports** turns both off (`Settings.shareData`).
 4. Keep the fair-play rule: never show ads during a race.
 
 ## Release checklist
-- Legal pages: the in-app `app/src/main/assets/legal/*.html` and the website `store/website/public/` (zipped as `store/website/public.zip`) carry NGENDEV TECHNOLABS LLP's details, effective November 25, 2026. Change both together, and update the effective date when either changes. The Play Console privacy policy URL is the hosted `privacy_policy.html`.
+- Legal pages: the website is https://game-splashdashrace3d.web.app/ (deployed from `store/website/public/`, zipped as `store/website/public.zip`). In the game, Settings → Privacy Policy and Terms & Conditions open `privacy_policy.html` and `terms_conditions.html` from the website. When it can't be reached (no connection, an error, or after 6 s), they open the same pages from `app/src/main/assets/legal/`, which holds a copy of the website's legal pages with their `legal.css`, logos and font. Keep the two folders identical, and update the effective date when the text changes. Play Console privacy policy URL: https://game-splashdashrace3d.web.app/privacy_policy.html
 - Add a release `signingConfig` in `app/build.gradle.kts`.
 - Play Console: content rating (cartoon slapstick, no violence), target audience 13+ recommended until you add Families-certified ads.
 - Play Console **Data safety**: collected and shared with Google as a processor: *App activity* (app interactions, in-game actions), *App info and performance* (crash logs, diagnostics), *Device or other IDs* (Firebase app-instance ID, FCM token). Purpose: analytics, app functionality. Not used for ads. Encrypted in transit. Users can turn it off in Settings. The advertising ID is **not** collected (answer "No" to the advertising ID question).

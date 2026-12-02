@@ -1,10 +1,13 @@
 package com.ngstudio.funrace.ui.screens
 
-import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
-import android.net.Uri
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.background
@@ -27,6 +30,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -51,6 +55,8 @@ import com.ngstudio.funrace.services.ReminderWorker
 import com.ngstudio.funrace.services.Reminders
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
@@ -76,7 +82,23 @@ import com.ngstudio.funrace.ui.components.pressable
 import com.ngstudio.funrace.ui.theme.Palette
 import com.ngstudio.funrace.ui.theme.Type
 
-enum class LegalDoc(val title: String, val file: String) { TERMS("Terms of Service", "terms.html"), PRIVACY("Privacy Policy", "privacy.html") }
+/**
+ * The legal pages. The game shows the page from the website first, so changes there reach every
+ * player; when the site can't be reached (offline, an error, or too slow) it shows the same page from
+ * assets/legal, which holds a copy of the website files (pages, legal.css, logos and font).
+ */
+enum class LegalDoc(val title: String, val page: String) {
+    TERMS("Terms & Conditions", "terms_conditions.html"),
+    PRIVACY("Privacy Policy", "privacy_policy.html");
+
+    val remoteUrl: String get() = LEGAL_SITE + page
+    val assetUrl: String get() = "file:///android_asset/legal/$page"
+}
+
+const val LEGAL_SITE = "https://game-splashdashrace3d.web.app/"
+private const val LEGAL_HOST = "game-splashdashrace3d.web.app"
+/** A page that hasn't arrived by then counts as unreachable. */
+private const val LEGAL_TIMEOUT_MS = 6000L
 
 @Composable
 private fun ScreenHeader(title: String, onBack: () -> Unit) {
@@ -130,7 +152,7 @@ fun SettingsScreen(activity: Activity) {
                 Panel(Modifier.fillMaxWidth(), padding = 14.dp) {
                     LinkRow(R.drawable.ui_edit, "Edit name") { editName = true }
                     LinkRow(R.drawable.ui_hand, "Replay tutorial") { c.save.update { it.copy(profile = it.profile.copy(onboardingDone = false)) }; nav.replaceAll(Screen.Onboarding) }
-                    LinkRow(R.drawable.ui_doc, "Terms of Service") { nav.push(Screen.Legal(LegalDoc.TERMS)) }
+                    LinkRow(R.drawable.ui_doc, "Terms & Conditions") { nav.push(Screen.Legal(LegalDoc.TERMS)) }
                     LinkRow(R.drawable.ui_privacy, "Privacy Policy") { nav.push(Screen.Legal(LegalDoc.PRIVACY)) }
                     SettingRow(R.drawable.ui_info, "Usage & crash reports") { GameToggle(s.shareData, { v -> set { it.copy(shareData = v) } }) }
                     LinkRow(R.drawable.ui_trash, "Reset progress") { confirmReset = true }
@@ -207,37 +229,77 @@ private fun LinkRow(icon: Int, label: String, onClick: () -> Unit) {
     }
 }
 
-@SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun LegalScreen(doc: LegalDoc) {
     val c = LocalContainer.current
     val nav = LocalNav.current
     val dark = isSystemInDarkTheme()
-    Column(Modifier.fillMaxSize().background(if (dark) Color(0xFF0A1A2F) else Color(0xFFE9FAF8))) {
-        Box(Modifier.fillMaxWidth().background(Palette.bgGradient)) { ScreenHeader(doc.title) { c.back(); nav.pop() } }
-        AndroidView(
-            factory = { ctx ->
-                WebView(ctx).apply {
-                    setBackgroundColor(if (dark) 0xFF0A1A2F.toInt() else 0xFFE9FAF8.toInt())
-                    settings.javaScriptEnabled = false
-                    settings.allowFileAccess = true
-                    settings.allowContentAccess = false
-                    settings.blockNetworkLoads = true
-                    webViewClient = object : WebViewClient() {
-                        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                            val u = request.url
-                            if (u.scheme == "mailto") {
-                                try { ctx.startActivity(Intent(Intent.ACTION_SENDTO, u)) } catch (_: Throwable) {}
-                                return true
-                            }
-                            return u.scheme != "file"
-                        }
-                    }
-                    loadUrl("file:///android_asset/legal/${doc.file}")
-                }
-            },
-            modifier = Modifier.fillMaxSize().navigationBarsPadding(),
-        )
+    var loading by remember { mutableStateOf(true) }
+    var headerPx by remember { mutableIntStateOf(0) }
+    val density = LocalDensity.current
+    Box(Modifier.fillMaxSize().background(if (dark) Color(0xFF0A1A2F) else Color(0xFFE9FAF8))) {
+        Box(Modifier.fillMaxSize().padding(top = with(density) { headerPx.toDp() })) {
+            AndroidView(
+                factory = { ctx -> legalWebView(ctx, doc, dark) { loading = false } },
+                modifier = Modifier.fillMaxSize().navigationBarsPadding(),
+            )
+            if (loading) CircularProgressIndicator(Modifier.align(Alignment.Center).size(42.dp), color = Palette.Lagoon, strokeWidth = 4.dp)
+        }
+        // drawn after the page: the web view paints its whole background and would cover a header drawn before it
+        Box(Modifier.fillMaxWidth().background(Palette.bgGradient).onSizeChanged { headerPx = it.height }) {
+            ScreenHeader(doc.title) { c.back(); nav.pop() }
+        }
     }
-    @Suppress("UNUSED_VARIABLE") val u = Uri.EMPTY
+}
+
+/** Opens [doc] from the website, or from assets/legal when the website can't be reached. */
+private fun legalWebView(ctx: Context, doc: LegalDoc, dark: Boolean, onShown: () -> Unit): WebView = WebView(ctx).apply {
+    setBackgroundColor(if (dark) 0xFF0A1A2F.toInt() else 0xFFE9FAF8.toInt())
+    settings.javaScriptEnabled = false
+    settings.allowFileAccess = true // the assets/legal page loads legal.css, logos and font from its folder
+    settings.allowContentAccess = false
+    var bundled = false
+    fun useBundled() {
+        if (bundled) return
+        bundled = true
+        stopLoading()
+        // after the failed load has finished unwinding
+        post { loadUrl(doc.assetUrl) }
+    }
+    fun open(intent: Intent) {
+        try { ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Throwable) {}
+    }
+    webViewClient = object : WebViewClient() {
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            val u = request.url
+            return when (u.scheme) {
+                "mailto" -> { open(Intent(Intent.ACTION_SENDTO, u)); true }
+                "tel" -> { open(Intent(Intent.ACTION_DIAL, u)); true }
+                "file" -> false
+                // the other legal page on the website stays in here; anything else opens in the browser
+                "http", "https" -> if (u.host == LEGAL_HOST) false else { open(Intent(Intent.ACTION_VIEW, u)); true }
+                else -> true
+            }
+        }
+
+        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+            if (request.isForMainFrame && !bundled) useBundled()
+        }
+
+        override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+            if (request.isForMainFrame && response.statusCode >= 400 && !bundled) useBundled()
+        }
+
+        override fun onPageFinished(view: WebView, url: String) {
+            if (url.startsWith(LEGAL_SITE) || url.startsWith("file:")) onShown()
+        }
+    }
+    // no connection at all: straight to the bundled copy
+    val online = try {
+        val cm = ctx.getSystemService(ConnectivityManager::class.java)
+        cm?.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+    } catch (_: Throwable) { true }
+    if (!online) { useBundled(); return@apply }
+    postDelayed({ if (isAttachedToWindow && !bundled && progress < 100) useBundled() }, LEGAL_TIMEOUT_MS)
+    loadUrl(doc.remoteUrl)
 }

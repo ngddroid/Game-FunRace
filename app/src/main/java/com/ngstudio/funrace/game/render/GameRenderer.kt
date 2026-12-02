@@ -6,6 +6,7 @@ import android.opengl.GLSurfaceView
 import android.os.Build
 import android.os.SystemClock
 import android.util.Log
+import kotlin.math.abs
 import android.view.Surface
 import android.view.SurfaceHolder
 import com.ngstudio.funrace.BuildConfig
@@ -42,6 +43,8 @@ class GameRenderer(
     private var frames = 0
     private var fpsClock = 0L
     private var worstFrameNs = 0L
+    /** Average frame time: steady frames advance the game by exactly this much (see [onDrawFrame]). */
+    private var avgDt = 1f / 60f
 
     private val _ready = MutableStateFlow(false)
     val ready: StateFlow<Boolean> = _ready.asStateFlow()
@@ -116,8 +119,13 @@ class GameRenderer(
         while (true) { val c = commands.poll() ?: break; c() }
         val now = SystemClock.elapsedRealtimeNanos()
         if (now - last > worstFrameNs) worstFrameNs = now - last
-        val dt = ((now - last) / 1e9f).coerceIn(0f, 0.05f)
+        val raw = ((now - last) / 1e9f).coerceIn(0f, 0.05f)
         last = now
+        // The display shows frames at an even pace, but the moment this call starts wobbles by a
+        // millisecond or two. Advancing the game by that wobble makes motion uneven, so frames close
+        // to the average advance by the average; real slow frames still advance by their own time.
+        if (raw > 0f) avgDt += (raw - avgDt) * 0.05f
+        val dt = if (abs(raw - avgDt) < 0.004f) avgDt else raw
         val r = res
         val s = scene
         if (r == null || s == null) {

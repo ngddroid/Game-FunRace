@@ -37,6 +37,24 @@ import kotlin.math.sqrt
 
 /** Per-racer animation state on the render side. */
 private class RacerVis(val racer: Racer, val look: Look) {
+    /** Drawn position: the racer blended between its last two simulation steps. */
+    var rs = 0f; var rd = 0f; var ry = 0f
+    /** Run/climb/hang cycle phase, blended the same way so arms and legs move smoothly too. */
+    var ra = 0f
+
+    fun blend(a: Float) {
+        val r = racer
+        // teleports (respawns, podium) snap instead of sliding across the course
+        if (r.ps.isNaN() || abs(r.s - r.ps) > SNAP || abs(r.d - r.pd) > SNAP || abs(r.y - r.py) > SNAP) {
+            rs = r.s; rd = r.d; ry = r.y
+        } else {
+            rs = r.ps + (r.s - r.ps) * a; rd = r.pd + (r.d - r.pd) * a; ry = r.py + (r.y - r.py) * a
+        }
+        ra = if (r.pAnim.isNaN() || abs(r.animPhase - r.pAnim) > 3f) r.animPhase else r.pAnim + (r.animPhase - r.pAnim) * a
+    }
+
+    companion object { const val SNAP = 1.5f }
+
     val pose = Pose()
     val target = Pose()
     var state = AnimState.IDLE
@@ -189,8 +207,10 @@ class RaceScene(
         res.time = time
         controller.update(dt)
         handleFx()
-        val sim = controller.sim
-        for (v in vis) animate(v, dt, sim.time)
+        val alpha = controller.renderAlpha
+        for (v in vis) v.blend(alpha)
+        if (com.ngstudio.funrace.BuildConfig.DEBUG) motionCheck(dt)
+        for (v in vis) animate(v, dt, controller.renderTime)
         updateCamera(dt)
         particles.update(dt) { _, _ -> waterY }
         if (shake > 0f) shake = max(0f, shake - dt * 2.2f)
@@ -357,6 +377,28 @@ class RaceScene(
         }
     }
 
+    // debug: how evenly the player moves on screen while running (logged once a second with the fps)
+    private var mFrames = 0; private var mStepStalls = 0; private var mStalls = 0; private var mUneven = 0
+    private var mLastS = Float.NaN; private var mLastDrawn = Float.NaN; private var mClock = 0f
+
+    private fun motionCheck(dt: Float) {
+        val pl = controller.sim.player
+        val pv = vis[pl.index]
+        if (pl.mode == Mode.RUN && pl.speed > 3f && !mLastS.isNaN()) {
+            mFrames++
+            if (pl.s == mLastS) mStepStalls++
+            val moved = pv.rs - mLastDrawn
+            if (moved <= 0.0005f) mStalls++
+            if (abs(moved - pl.speed * dt) > pl.speed * dt * 0.25f) mUneven++
+        }
+        mLastS = pl.s; mLastDrawn = pv.rs
+        mClock += dt
+        if (mClock >= 1f) {
+            if (mFrames > 0) android.util.Log.i("SplashFps", "motion: running frames=$mFrames stepped-stalls=$mStepStalls drawn-stalls=$mStalls uneven=$mUneven")
+            mFrames = 0; mStepStalls = 0; mStalls = 0; mUneven = 0; mClock = 0f
+        }
+    }
+
     // ------------------------------------------------------------------------------------ animation
     /** Tilting decks and flip tiles: racers standing on them are drawn on their moving top. */
     private val movingFloors = controller.sim.hazards.filter { it is Tilt || it is Trapdoor }
@@ -368,16 +410,17 @@ class RaceScene(
         v.visible = r.mode != Mode.SPLASHED
         // world position and facing
         val mode = r.mode
-        var h = r.y
+        val rs = v.rs; val rd = v.rd
+        var h = v.ry
         if (mode == Mode.MONKEY) h = 0.55f
         // feet follow a tilting deck while it wobbles before tipping
         if (mode == Mode.RUN || mode == Mode.STUN) for (fl in movingFloors) {
-            if (r.s <= fl.s0 - fl.reach || r.s >= fl.s0 + fl.reach || abs(r.d) > fl.hw) continue
-            if (fl is Tilt && abs(r.s - fl.s0) < fl.halfLen) { h += SetPieceGeometry.tiltSurface(fl, simT, r.d); break }
-            if (fl is Trapdoor && abs(r.s - fl.s0) < fl.tileLen) { h += SetPieceGeometry.tileSurface(fl, simT, r.s - fl.s0, r.d); break }
+            if (rs <= fl.s0 - fl.reach || rs >= fl.s0 + fl.reach || abs(rd) > fl.hw) continue
+            if (fl is Tilt && abs(rs - fl.s0) < fl.halfLen) { h += SetPieceGeometry.tiltSurface(fl, simT, rd); break }
+            if (fl is Trapdoor && abs(rs - fl.s0) < fl.tileLen) { h += SetPieceGeometry.tileSurface(fl, simT, rs - fl.s0, rd); break }
         }
-        course.world(r.s, r.d, h, p)
-        var yaw = course.yawAt(r.s)
+        course.world(rs, rd, h, p)
+        var yaw = course.yawAt(rs)
         if (mode == Mode.CLIMB) {
             // hug the wall face
             val y0 = course.yawAt(r.climbBaseS - 0.3f)
@@ -426,14 +469,14 @@ class RaceScene(
         val k = (r.speed / 5.2f).coerceIn(0f, 1.3f)
         v.dance[0] = 0f; v.dance[1] = 0f; v.dance[2] = 0f
         when (st) {
-            AnimState.RUN -> Anim.run(tp, r.animPhase, k.coerceIn(0.35f, 1.25f), if (r.turboTime > 0f) 0.15f else 0f)
+            AnimState.RUN -> Anim.run(tp, v.ra, k.coerceIn(0.35f, 1.25f), if (r.turboTime > 0f) 0.15f else 0f)
             AnimState.IDLE -> Anim.idle(tp, time, r.index.toFloat())
             AnimState.STUN -> Anim.stun(tp, time)
             AnimState.AIR -> Anim.air(tp, time, 1f)
             AnimState.TUMBLE -> Anim.tumble(tp, time)
             AnimState.FALL -> Anim.fall(tp, time)
-            AnimState.CLIMB -> Anim.climb(tp, r.animPhase, if (r.speed > 0.1f) 1f else 0.15f)
-            AnimState.HANG -> Anim.monkey(tp, r.animPhase, if (r.speed > 0.1f) 1f else 0.2f)
+            AnimState.CLIMB -> Anim.climb(tp, v.ra, if (r.speed > 0.1f) 1f else 0.15f)
+            AnimState.HANG -> Anim.monkey(tp, v.ra, if (r.speed > 0.1f) 1f else 0.2f)
             AnimState.ZIP -> Anim.zip(tp, time)
             AnimState.SWING -> Anim.swing(tp, time, sin(time * 2f) * 0.4f)
             AnimState.SLIDE -> Anim.slide(tp, time)
@@ -464,16 +507,16 @@ class RaceScene(
     private fun gripFit(v: RacerVis) {
         val r = v.racer
         val grip = when (r.mode) {
-            Mode.ZIP -> { course.world(r.s, r.d, SetPieceGeometry.ZIP_BAR_H, p); p[1] }
-            Mode.MONKEY -> { course.world(r.s, r.d, SetPieceGeometry.MONKEY_BAR_H, p); p[1] }
+            Mode.ZIP -> { course.world(v.rs, v.rd, SetPieceGeometry.ZIP_BAR_H, p); p[1] }
+            Mode.MONKEY -> { course.world(v.rs, v.rd, SetPieceGeometry.MONKEY_BAR_H, p); p[1] }
             Mode.SWING -> {
-                val seg = course.segmentAt(r.s.coerceAtMost(course.length))
+                val seg = course.segmentAt(v.rs.coerceAtMost(course.length))
                 if (seg.kind != SegKind.SWING) return
                 val mid = (seg.s0 + seg.s1) / 2f
                 val half = seg.length / 2f
                 val rope = sqrt(half * half + (seg.p0 - 1f) * (seg.p0 - 1f))
-                val ang = asin(((r.s - mid) / rope).coerceIn(-1f, 1f))
-                course.world(mid, r.d, seg.p0, p)
+                val ang = asin(((v.rs - mid) / rope).coerceIn(-1f, 1f))
+                course.world(mid, v.rd, seg.p0, p)
                 p[1] - rope * cos(ang)
             }
             else -> return
@@ -513,7 +556,7 @@ class RaceScene(
         val pv = vis[pl.index]
         cam.aspect = res.width.toFloat() / max(1, res.height)
         val phase = controller.phase
-        val fy = course.yawAt(pl.s + 3f)
+        val fy = course.yawAt(pv.rs + 3f)
         val fwdX = sin(fy); val fwdZ = cos(fy)
         var tx: Float; var ty: Float; var tz: Float
         var cx: Float; var cy: Float; var cz: Float
@@ -576,7 +619,7 @@ class RaceScene(
     override fun render() {
         val sim = controller.sim
         val pl = sim.player
-        val st = sim.time
+        val st = controller.renderTime
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
         GLES30.glEnable(GLES30.GL_CULL_FACE)
         GLES30.glCullFace(GLES30.GL_BACK)
@@ -607,16 +650,16 @@ class RaceScene(
             val r = v.racer
             if (!v.visible) continue
             if (r.mode == Mode.ZIP) {
-                course.world(r.s, r.d, SetPieceGeometry.ZIP_CABLE_H, p)
-                Inst.add(res.meshes.batch("zip_handle"), p[0], p[1], p[2], course.yawAt(r.s))
+                course.world(v.rs, v.rd, SetPieceGeometry.ZIP_CABLE_H, p)
+                Inst.add(res.meshes.batch("zip_handle"), p[0], p[1], p[2], course.yawAt(v.rs))
             } else if (r.mode == Mode.SWING) {
-                val seg = course.segmentAt(r.s.coerceAtMost(course.length))
+                val seg = course.segmentAt(v.rs.coerceAtMost(course.length))
                 if (seg.kind == SegKind.SWING) {
                     val mid = (seg.s0 + seg.s1) / 2f
                     val half = seg.length / 2f
                     val rope = sqrt(half * half + (seg.p0 - 1f) * (seg.p0 - 1f))
-                    val ang = asin(((r.s - mid) / rope).coerceIn(-1f, 1f))
-                    course.world(mid, r.d, seg.p0, p)
+                    val ang = asin(((v.rs - mid) / rope).coerceIn(-1f, 1f))
+                    course.world(mid, v.rd, seg.p0, p)
                     // rope swings along the course: its lower end follows the racer (pitch -ang puts
                     // the end rope*sin(ang) ahead of the beam, exactly where the racer is)
                     Inst.add(res.meshes.batch("rope"), p[0], p[1], p[2], course.yawAt(mid), -ang, 0f, 1.6f, rope, 1.6f)
@@ -720,7 +763,7 @@ class RaceScene(
             if (!v.visible) continue
             val r = v.racer
             if (!r.mode.let { it == Mode.RUN || it == Mode.STUN || it == Mode.AIR || it == Mode.FINISHED || it == Mode.RAFT || it == Mode.TUMBLE }) continue
-            course.world(r.s, r.d, 0.05f, p)
+            course.world(v.rs, v.rd, 0.05f, p)
             val air = (v.wy - p[1]).coerceIn(0f, 4f)
             if (!shadowDone || air > 0.3f) res.ground.add(p[0], p[1] + 0.02f, p[2], 1.1f - air * 0.1f, 0x55000000, 1f - air * 0.15f, res.particleAtlas.rects[ParticleAtlas.BLOB])
         }

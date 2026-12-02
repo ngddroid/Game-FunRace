@@ -12,3 +12,11 @@ build/
 .DS_Store
 __pycache__/
 *.pyc
+
+# Machine-specific SDK path
+local.properties
+
+# Release signing keys and release build output: never commit these
+*.jks
+*.keystore
+app/release/

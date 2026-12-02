@@ -95,6 +95,16 @@ class RaceController(
         private set
     var fps = 0
     private var accum = 0f
+
+    /**
+     * Where the screen is between the last two simulation steps (0 = previous step, 1 = latest).
+     * The simulation runs at a fixed 60 steps a second; the screen draws whenever the display is ready,
+     * so drawing blends between steps instead of showing a step 0, 1 or 2 times per frame (jitter).
+     */
+    val renderAlpha: Float get() = if (sim.started) (accum / SIM_DT).coerceIn(0f, 1f) else 1f
+
+    /** Simulation time that matches [renderAlpha], for drawing hazards and chasers. */
+    val renderTime: Float get() = if (sim.started) (sim.time - (1f - renderAlpha) * SIM_DT).coerceAtLeast(0f) else sim.time
     private var hudClock = 0f
     private var resultSent = false
     var finishT = 0f

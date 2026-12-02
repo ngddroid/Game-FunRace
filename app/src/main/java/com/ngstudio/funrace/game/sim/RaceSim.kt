@@ -44,6 +44,8 @@ class Racer(
     val lookIndex: Int,
 ) {
     var s = 0f; var d = 0f; var y = 0f
+    /** Position before the latest step (NaN until the race starts), so drawing can blend between steps. */
+    var ps = Float.NaN; var pd = Float.NaN; var py = Float.NaN; var pAnim = Float.NaN
     var vs = 0f; var vd = 0f; var vy = 0f
     var speed = 0f
     var mode = Mode.RUN
@@ -162,6 +164,7 @@ class RaceSim(
     fun step(dt: Float) {
         events.clear()
         if (!started) return
+        for (r in racers) { r.ps = r.s; r.pd = r.d; r.py = r.y; r.pAnim = r.animPhase }
         val tPrev = time
         time += dt
         for (h in hazards) if (h.event(tPrev, time)) events += SimEvent(SimEvent.Type.HAZARD, -1, h.s0, h.id)
